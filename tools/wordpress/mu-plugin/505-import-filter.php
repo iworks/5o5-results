@@ -7155,6 +7155,7 @@ class iworks_5o5_upload_fixer {
 		'Steve Leiberman'             => 'Steve Lieberman',
 		'Steve Lieberman'             => 'Steven Lieberman',
 		'Steve Lovshin'               => 'Stephen Lovshin',
+		'Steven Howden'               => 'Steve Howden',
 		'Steven Hunt'                 => 'Stephen Hunt',
 		'Steven Leiberman'            => 'Steven Lieberman',
 		'Steven Long'                 => 'Stephen Long',
