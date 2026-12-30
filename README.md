@@ -14,6 +14,12 @@ Feel free to create a PR if you can fill out or add something.
 1. Edit `etc/config.php` and set `$wordpress_path` as the document root of your WordPress installation.
 1. Run `./bin/import.php all`.
 
+## Checking result file paths and names
+
+Run `php bin/check-results-files.php` to compare result CSV files with the `File` column in `data/events-list.csv`. The check reports missing and repeated references, files that are not listed, and names or folder layouts that differ from the recommended convention. It does not rename or change any data.
+
+For new result files, use `YYYY[-MM-DD].event-slug[.location-slug][.CCC].csv` inside `data/results/<year>/world/`, `data/results/<year>/continental/`, or `data/results/<year>/country/<country>/`. Use lowercase, hyphen-separated slugs and an uppercase three-letter country code when known. Existing exceptions are warnings for review; a warning does not necessarily mean a file is invalid.
+
 ## Contributors
 
 I will thank those people (ordered by time).
