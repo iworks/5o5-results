@@ -20,14 +20,9 @@ Run `php bin/check-results-files.php` to compare result CSV files with the `File
 
 For new result files, use `YYYY[-MM-DD].event-slug[.location-slug][.CCC].csv` inside `data/results/<year>/world/`, `data/results/<year>/continental/`, or `data/results/<year>/country/<country>/`. Use lowercase, hyphen-separated slugs and an uppercase three-letter country code when known. Existing exceptions are warnings for review; a warning does not necessarily mean a file is invalid.
 
-To rename reviewed exceptions, create a CSV mapping with `old_path,new_path` columns. Paths are relative to `data/results/`:
+Run `php bin/rename-result-files.php --dry-run` to list nonconforming filenames and the proposed changes. The tool uses a dot after the year or full date, converts name parts to lowercase letters, digits, and hyphens, and keeps a final three-letter country code uppercase. It skips auxiliary files, year mismatches, unsupported names, untracked files, and name collisions.
 
-```csv
-old_path,new_path
-1984/world/1984-07-08-world-championship.gromitz.GER.csv,1984/world/1984-07-08.world-championship.gromitz.GER.csv
-```
-
-Run `php bin/rename-result-files.php mapping.csv` to validate and preview the mappings. Run `php bin/rename-result-files.php --apply mapping.csv` to perform them with `git mv` and update matching `File` values in `events-list.csv`. The tool only renames files in place, requires a clean Git state for affected files, and stages the renames and CSV update. It does not guess destination names.
+Review the full list before you run `php bin/rename-result-files.php --run`. The tool uses `git mv` and updates matching `File` values in `events-list.csv`. It stages the renames and CSV update. It refuses to run if an affected file or `events-list.csv` has existing Git changes.
 
 ## Contributors
 

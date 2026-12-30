@@ -15,18 +15,6 @@ function rename_result_files_git( $repository_root, $arguments, &$output = null 
 	return $status;
 }
 
-function rename_result_files_path_is_safe( $path ) {
-	if ( '' === $path || false !== strpos( $path, '\\' ) || '/' === $path[0] ) {
-		return false;
-	}
-	foreach ( explode( '/', $path ) as $part ) {
-		if ( '' === $part || '.' === $part || '..' === $part ) {
-			return false;
-		}
-	}
-	return true;
-}
-
 function rename_result_files_read_csv( $path ) {
 	$handle = fopen( $path, 'r' );
 	if ( false === $handle ) {
@@ -38,6 +26,80 @@ function rename_result_files_read_csv( $path ) {
 	}
 	fclose( $handle );
 	return $rows;
+}
+
+function rename_result_files_filename_matches( $filename ) {
+	return 1 === preg_match(
+		'/^[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?\.[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)*(?:\.[A-Z]{3})?\.csv$/',
+		$filename
+	);
+}
+
+function rename_result_files_suggest( $path ) {
+	$parts    = explode( '/', $path );
+	$filename = end( $parts );
+	$stem     = substr( $filename, 0, -4 );
+	$auxiliary_suffixes = array( 'gear', 'gears', 'raw', 'schedule', 'old-points', 'ranking' );
+	foreach ( $auxiliary_suffixes as $suffix ) {
+		if ( preg_match( '/(?:^|[.-])' . preg_quote( $suffix, '/' ) . '$/', $stem ) ) {
+			return array( false, 'auxiliary file suffix' );
+		}
+	}
+
+	if ( preg_match( '/^([0-9]{4})-([0-9]{2})-([0-9]{2})[.-](.+)$/', $stem, $matches ) ) {
+		if ( ! checkdate( intval( $matches[2] ), intval( $matches[3] ), intval( $matches[1] ) ) ) {
+			return array( false, 'invalid date prefix' );
+		}
+		$year   = $matches[1];
+		$prefix = $matches[1] . '-' . $matches[2] . '-' . $matches[3];
+		$body   = $matches[4];
+	} elseif ( preg_match( '/^([0-9]{4})[.-](.+)$/', $stem, $matches ) ) {
+		$year   = $matches[1];
+		$prefix = $matches[1];
+		$body   = $matches[2];
+	} else {
+		return array( false, 'cannot identify a four-digit year and event name' );
+	}
+
+	if ( $year !== $parts[0] ) {
+		return array( false, 'filename year differs from its results folder' );
+	}
+	if ( 1 === preg_match( '/[^\x00-\x7F]/', $body ) ) {
+		return array( false, 'non-ASCII event name needs manual review' );
+	}
+	if ( 1 === preg_match( '/^[0-9]+(?:-[0-9]+)*$/', $body ) ) {
+		return array( false, 'filename does not include an event name' );
+	}
+
+	$country_code = '';
+	if ( preg_match( '/[.-]([A-Z]{3})$/', $body, $matches ) ) {
+		$country_code = $matches[1];
+		$body         = substr( $body, 0, -strlen( $matches[0] ) );
+	}
+
+	$slugs = array();
+	foreach ( explode( '.', $body ) as $part ) {
+		$slug = strtolower( $part );
+		$slug = preg_replace( '/[^a-z0-9-]+/', '-', $slug );
+		$slug = trim( preg_replace( '/-+/', '-', $slug ), '-' );
+		if ( '' !== $slug ) {
+			$slugs[] = $slug;
+		}
+	}
+	if ( empty( $slugs ) ) {
+		return array( false, 'cannot create an event slug' );
+	}
+
+	$new_filename = $prefix . '.' . implode( '.', $slugs );
+	if ( '' !== $country_code ) {
+		$new_filename .= '.' . $country_code;
+	}
+	$new_filename .= '.csv';
+	if ( ! rename_result_files_filename_matches( $new_filename ) ) {
+		return array( false, 'automatic name does not match the recommended convention' );
+	}
+
+	return array( implode( '/', array_slice( $parts, 0, -1 ) ) . '/' . $new_filename, '' );
 }
 
 function rename_result_files_rollback( $repository_root, $moved ) {
@@ -62,35 +124,18 @@ function rename_result_files_rollback( $repository_root, $moved ) {
 	return ! $failed;
 }
 
-$arguments = $argv;
-array_shift( $arguments );
-$apply = false;
-if ( isset( $arguments[0] ) && '--apply' === $arguments[0] ) {
-	$apply = true;
-	array_shift( $arguments );
-} elseif ( isset( $arguments[0] ) && '--dry-run' === $arguments[0] ) {
-	array_shift( $arguments );
-}
-if ( 1 !== count( $arguments ) ) {
-	fwrite(
-		STDERR,
-		"Usage: php bin/rename-result-files.php [--dry-run|--apply] mapping.csv\n"
-		. "Mapping CSV columns: old_path,new_path (paths relative to data/results/).\n"
-	);
+$mode = isset( $argv[1] ) ? $argv[1] : '';
+if ( ! in_array( $mode, array( '--dry-run', '--run' ), true ) || 2 !== count( $argv ) ) {
+	fwrite( STDERR, "Usage: php bin/rename-result-files.php --dry-run|--run\n" );
 	exit( 1 );
 }
 
 $repository_root = dirname( __DIR__ );
 $events_file     = $repository_root . '/data/events-list.csv';
 $results_root    = $repository_root . '/data/results';
-$mapping_file    = $arguments[0];
-$real_results_root = realpath( $results_root );
-
-if ( ! is_file( $events_file ) || ! is_dir( $results_root ) || false === $real_results_root ) {
+$real_results    = realpath( $results_root );
+if ( ! is_file( $events_file ) || ! is_dir( $results_root ) || false === $real_results ) {
 	rename_result_files_fail( 'Could not find data/events-list.csv or data/results/.' );
-}
-if ( ! is_file( $mapping_file ) || ! is_readable( $mapping_file ) ) {
-	rename_result_files_fail( "Could not read mapping file: {$mapping_file}" );
 }
 
 $root_output = array();
@@ -100,85 +145,6 @@ if ( 0 !== rename_result_files_git( $repository_root, array( 'rev-parse', '--sho
 $git_root = realpath( trim( implode( PHP_EOL, $root_output ) ) );
 if ( false === $git_root || $git_root !== realpath( $repository_root ) ) {
 	rename_result_files_fail( 'Could not identify the repository root.' );
-}
-
-$mapping_rows = rename_result_files_read_csv( $mapping_file );
-if ( empty( $mapping_rows ) ) {
-	rename_result_files_fail( 'The mapping CSV is empty.' );
-}
-$mapping_header = $mapping_rows[0];
-if ( isset( $mapping_header[0] ) ) {
-	$mapping_header[0] = preg_replace( '/^\xEF\xBB\xBF/', '', $mapping_header[0] );
-}
-$old_column = array_search( 'old_path', $mapping_header, true );
-$new_column = array_search( 'new_path', $mapping_header, true );
-if ( false === $old_column || false === $new_column ) {
-	rename_result_files_fail( 'The mapping CSV must have old_path and new_path columns.' );
-}
-
-$mappings = array();
-$sources  = array();
-$targets  = array();
-foreach ( array_slice( $mapping_rows, 1 ) as $index => $row ) {
-	$line        = $index + 2;
-	$source      = isset( $row[ $old_column ] ) ? trim( $row[ $old_column ] ) : '';
-	$destination = isset( $row[ $new_column ] ) ? trim( $row[ $new_column ] ) : '';
-	if ( '' === $source && '' === $destination ) {
-		continue;
-	}
-	if ( '' === $source || '' === $destination ) {
-		rename_result_files_fail( "Mapping CSV line {$line} must have both old_path and new_path." );
-	}
-	if ( ! rename_result_files_path_is_safe( $source ) || ! rename_result_files_path_is_safe( $destination ) ) {
-		rename_result_files_fail( "Mapping CSV line {$line} contains an unsafe path." );
-	}
-	if ( $source === $destination ) {
-		rename_result_files_fail( "Mapping CSV line {$line} has identical old_path and new_path values." );
-	}
-	if ( dirname( $source ) !== dirname( $destination ) ) {
-		rename_result_files_fail( "Mapping CSV line {$line} changes the folder; this tool only renames filenames." );
-	}
-	if ( isset( $sources[ $source ] ) || isset( $targets[ $destination ] ) ) {
-		rename_result_files_fail( "Mapping CSV line {$line} repeats a source or destination path." );
-	}
-
-	$filename = basename( $destination );
-	$parts    = explode( '/', $destination );
-	$year     = array();
-	if (
-		! preg_match( '/^([0-9]{4})(?:-[0-9]{2}-[0-9]{2})?\.[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)*(?:\.[A-Z]{3})?\.csv$/', $filename, $matches )
-		|| ! preg_match( '/^([0-9]{4})/', $filename, $year )
-		|| $year[1] !== $parts[0]
-	) {
-		rename_result_files_fail( "Mapping CSV line {$line} destination does not match the recommended filename convention." );
-	}
-
-	$source_file      = $results_root . '/' . $source;
-	$destination_file = $results_root . '/' . $destination;
-	$source_directory = realpath( dirname( $source_file ) );
-	if (
-		false === $source_directory
-		|| 0 !== strpos( $source_directory, $real_results_root . DIRECTORY_SEPARATOR )
-		|| ! is_file( $source_file )
-		|| is_link( $source_file )
-	) {
-		rename_result_files_fail( "Source is not a regular file: data/results/{$source}" );
-	}
-	if ( 'csv' !== strtolower( pathinfo( $source_file, PATHINFO_EXTENSION ) ) ) {
-		rename_result_files_fail( "Source is not a CSV file: data/results/{$source}" );
-	}
-	if ( file_exists( $destination_file ) || is_link( $destination_file ) ) {
-		rename_result_files_fail( "Destination already exists: data/results/{$destination}" );
-	}
-	$sources[ $source ]  = true;
-	$targets[ $destination ] = true;
-	$mappings[] = array(
-		'source'      => 'data/results/' . $source,
-		'destination' => 'data/results/' . $destination,
-	);
-}
-if ( empty( $mappings ) ) {
-	rename_result_files_fail( 'The mapping CSV contains no rename pairs.' );
 }
 
 $events_rows = rename_result_files_read_csv( $events_file );
@@ -195,32 +161,109 @@ if ( false === $file_column ) {
 	rename_result_files_fail( 'Could not find the File column in data/events-list.csv.' );
 }
 
-$reference_counts = array_fill_keys( array_keys( $sources ), 0 );
+$reference_counts = array();
 foreach ( array_slice( $events_rows, 1 ) as $row ) {
 	$path = isset( $row[ $file_column ] ) ? trim( $row[ $file_column ] ) : '';
-	if ( isset( $reference_counts[ $path ] ) ) {
-		$reference_counts[ $path ]++;
+	if ( '' !== $path ) {
+		$reference_counts[ $path ] = isset( $reference_counts[ $path ] ) ? $reference_counts[ $path ] + 1 : 1;
 	}
 }
 
-foreach ( $mappings as $mapping ) {
-	$tracked_output  = array();
+$tracked_output = array();
+if ( 0 !== rename_result_files_git( $repository_root, array( 'ls-files', '--', 'data/results/' ), $tracked_output ) ) {
+	rename_result_files_fail( "Could not list tracked result files.\n" . implode( PHP_EOL, $tracked_output ) );
+}
+$tracked_files = array_fill_keys( $tracked_output, true );
+
+$rename_candidates = array();
+$skipped           = array();
+$iterator          = new RecursiveIteratorIterator(
+	new RecursiveDirectoryIterator( $results_root, FilesystemIterator::SKIP_DOTS )
+);
+foreach ( $iterator as $file ) {
+	if ( ! $file->isFile() || 'csv' !== strtolower( $file->getExtension() ) ) {
+		continue;
+	}
+	$source = str_replace(
+		DIRECTORY_SEPARATOR,
+		'/',
+		substr( $file->getPathname(), strlen( $results_root ) + 1 )
+	);
+	if ( '_blank.csv' === $source ) {
+		continue;
+	}
+	if ( rename_result_files_filename_matches( basename( $source ) ) ) {
+		$source_parts = explode( '/', $source );
+		$year         = array();
+		if ( preg_match( '/^([0-9]{4})/', basename( $source ), $year ) && $year[1] !== $source_parts[0] ) {
+			$skipped[ $source ] = 'filename year differs from its results folder';
+		}
+		continue;
+	}
+
+	$real_directory = realpath( dirname( $file->getPathname() ) );
 	if (
-		0 !== rename_result_files_git(
-			$repository_root,
-			array( 'ls-files', '--error-unmatch', $mapping['source'] ),
-			$tracked_output
-		)
+		$file->isLink()
+		|| false === $real_directory
+		|| 0 !== strpos( $real_directory, $real_results . DIRECTORY_SEPARATOR )
 	) {
-		rename_result_files_fail( "Source is not tracked by Git: {$mapping['source']}" );
+		$skipped[ $source ] = 'not a regular file inside data/results';
+		continue;
 	}
+	if ( ! isset( $tracked_files[ 'data/results/' . $source ] ) ) {
+		$skipped[ $source ] = 'file is not tracked by Git';
+		continue;
+	}
+
+	list( $destination, $reason ) = rename_result_files_suggest( $source );
+	if ( false === $destination ) {
+		$skipped[ $source ] = $reason;
+		continue;
+	}
+	if ( $source === $destination ) {
+		$skipped[ $source ] = 'automatic name is unchanged';
+		continue;
+	}
+	$rename_candidates[] = array(
+		'source'      => 'data/results/' . $source,
+		'destination' => 'data/results/' . $destination,
+		'references'  => isset( $reference_counts[ $source ] ) ? $reference_counts[ $source ] : 0,
+	);
 }
 
-if ( $apply ) {
+usort(
+	$rename_candidates,
+	function ( $left, $right ) {
+		return strcmp( $left['source'], $right['source'] );
+	}
+);
+
+$destination_counts = array();
+foreach ( $rename_candidates as $candidate ) {
+	$destination_counts[ $candidate['destination'] ] = isset( $destination_counts[ $candidate['destination'] ] )
+		? $destination_counts[ $candidate['destination'] ] + 1
+		: 1;
+}
+$safe_candidates = array();
+foreach ( $rename_candidates as $candidate ) {
+	$destination_path = $repository_root . '/' . $candidate['destination'];
+	if ( file_exists( $destination_path ) || is_link( $destination_path ) ) {
+		$skipped[ substr( $candidate['source'], strlen( 'data/results/' ) ) ] = 'destination already exists';
+		continue;
+	}
+	if ( 1 < $destination_counts[ $candidate['destination'] ] ) {
+		$skipped[ substr( $candidate['source'], strlen( 'data/results/' ) ) ] = 'multiple files map to the same destination';
+		continue;
+	}
+	$safe_candidates[] = $candidate;
+}
+ksort( $skipped );
+
+if ( '--run' === $mode && ! empty( $safe_candidates ) ) {
 	$check_paths = array( 'data/events-list.csv' );
-	foreach ( $mappings as $mapping ) {
-		$check_paths[] = $mapping['source'];
-		$check_paths[] = $mapping['destination'];
+	foreach ( $safe_candidates as $candidate ) {
+		$check_paths[] = $candidate['source'];
+		$check_paths[] = $candidate['destination'];
 	}
 	$status_output = array();
 	$status_args   = array( 'status', '--porcelain', '--untracked-files=all', '--' );
@@ -230,25 +273,30 @@ if ( $apply ) {
 	}
 	if ( ! empty( $status_output ) ) {
 		rename_result_files_fail(
-			"Refusing to apply because a source, destination, or events-list.csv has existing Git changes:\n"
+			"Refusing to run because a source, destination, or events-list.csv has existing Git changes:\n"
 			. implode( PHP_EOL, $status_output )
 		);
 	}
 }
 
-printf( "%s: %d result file rename(s).\n", $apply ? 'Applying' : 'Dry run', count( $mappings ) );
-foreach ( $mappings as $mapping ) {
-	$source      = substr( $mapping['source'], strlen( 'data/results/' ) );
-	$destination = substr( $mapping['destination'], strlen( 'data/results/' ) );
+printf( "%s: %d rename(s), %d skipped file(s).\n", $mode, count( $safe_candidates ), count( $skipped ) );
+foreach ( $safe_candidates as $candidate ) {
 	printf(
-		"  data/results/%s -> data/results/%s (%d event-list reference(s))\n",
-		$source,
-		$destination,
-		$reference_counts[ $source ]
+		"RENAME %s -> %s; update %d events-list.csv row(s)\n",
+		$candidate['source'],
+		$candidate['destination'],
+		$candidate['references']
 	);
 }
-if ( ! $apply ) {
-	echo "No files changed. Re-run with --apply to perform these renames.\n";
+foreach ( $skipped as $source => $reason ) {
+	printf( "SKIP data/results/%s: %s\n", $source, $reason );
+}
+if ( '--dry-run' === $mode ) {
+	echo "No files changed. Run with --run to apply the listed renames.\n";
+	exit( 0 );
+}
+if ( empty( $safe_candidates ) ) {
+	echo "No safe renames to apply.\n";
 	exit( 0 );
 }
 
@@ -270,10 +318,10 @@ $write_ok = true;
 foreach ( $events_rows as $row_index => $row ) {
 	if ( 0 < $row_index && isset( $row[ $file_column ] ) ) {
 		$path = trim( $row[ $file_column ] );
-		foreach ( $mappings as $mapping ) {
-			$source = substr( $mapping['source'], strlen( 'data/results/' ) );
+		foreach ( $safe_candidates as $candidate ) {
+			$source = substr( $candidate['source'], strlen( 'data/results/' ) );
 			if ( $source === $path ) {
-				$row[ $file_column ] = substr( $mapping['destination'], strlen( 'data/results/' ) );
+				$row[ $file_column ] = substr( $candidate['destination'], strlen( 'data/results/' ) );
 				break;
 			}
 		}
@@ -283,22 +331,34 @@ foreach ( $events_rows as $row_index => $row ) {
 		break;
 	}
 }
-fclose( $output_handle );
+if ( ! fclose( $output_handle ) ) {
+	$write_ok = false;
+}
 if ( ! $write_ok ) {
 	unlink( $temporary_csv );
 	rename_result_files_fail( 'Could not write all rows to the temporary events-list.csv file.' );
 }
-chmod( $temporary_csv, fileperms( $events_file ) & 0777 );
+$events_permissions = fileperms( $events_file );
+if ( false === $events_permissions || ! chmod( $temporary_csv, $events_permissions & 0777 ) ) {
+	unlink( $temporary_csv );
+	rename_result_files_fail( 'Could not preserve the permissions of data/events-list.csv.' );
+}
 
 $moved = array();
-foreach ( $mappings as $mapping ) {
+foreach ( $safe_candidates as $candidate ) {
 	$output = array();
-	if ( 0 !== rename_result_files_git( $repository_root, array( 'mv', '--', $mapping['source'], $mapping['destination'] ), $output ) ) {
+	if (
+		0 !== rename_result_files_git(
+			$repository_root,
+			array( 'mv', '--', $candidate['source'], $candidate['destination'] ),
+			$output
+		)
+	) {
 		unlink( $temporary_csv );
 		rename_result_files_rollback( $repository_root, $moved );
-		rename_result_files_fail( "Could not rename {$mapping['source']}:\n" . implode( PHP_EOL, $output ) );
+		rename_result_files_fail( "Could not rename {$candidate['source']}:\n" . implode( PHP_EOL, $output ) );
 	}
-	$moved[] = $mapping;
+	$moved[] = $candidate;
 }
 
 if ( hash_file( 'sha256', $events_file ) !== $original_hash || ! rename( $temporary_csv, $events_file ) ) {
@@ -317,4 +377,4 @@ if ( 0 !== rename_result_files_git( $repository_root, array( 'add', '--', 'data/
 	);
 }
 
-echo "Renames applied and events-list.csv references updated. All changes are staged by Git.\n";
+echo "Renames and events-list.csv updates are applied and staged by Git.\n";
