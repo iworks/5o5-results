@@ -4963,6 +4963,7 @@ class iworks_5o5_upload_fixer {
 		'Eckart Konig'                => 'Eckart König',
 		'Eckart Künig'                => 'Eckart König',
 		'Eckel Martin'                => 'Martin Eckel',
+		'Ed Cox'                      => 'Edward Cox',
 		'Edel Bernard'                => 'Bernard Edel',
 		'E de Restrepo'               => 'Eric de Restrepo',
 		'Edmonston - Fearn'           => 'Edmonston-Fearn',
